@@ -17,9 +17,9 @@
 </head>
 <body>
 <div id="meta"><span id="time">-</span><span id="age"></span><span id="name"></span></div>
-<div id="wrap"><img id="img" alt="" hidden><span id="empty">Waiting for images in desktop/images ...</span></div>
+<div id="wrap"><img id="img" alt="" hidden><span id="empty">Waiting for images from the Pi ...</span></div>
 <script>
-// Polls the bridge for the newest file in desktop/images and shows it with its timestamp.
+// Polls the bridge for the newest image (from the Pi, else desktop/images) and shows it with its timestamp.
 const POLL_MS = 5000;
 let current = null, mtime = null;
 
@@ -51,7 +51,7 @@ async function poll() {
       }
       mtime = info.mtime_ms;
       document.getElementById("time").textContent = new Date(mtime).toLocaleString();
-      document.getElementById("name").textContent = info.name;
+      document.getElementById("name").textContent = info.name + (info.source ? "  (" + info.source + ")" : "");
     }
   } catch (e) {
     document.getElementById("time").textContent = "bridge unreachable";

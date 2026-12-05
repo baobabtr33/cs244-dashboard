@@ -4,15 +4,18 @@ Every Prometheus scrape of /metrics triggers one GetMetrics call per Pi in
 PI_TARGETS. Each received metric is exported as rpi_<name>{pi, target}, and
 rpi_up{target} reports whether the call succeeded.
 
-It also serves the newest image in IMAGES_DIR for the dashboard image panel:
-/images/ (viewer page), /images/latest.json, /images/file/<name>.
+It also serves the newest image for the dashboard image panel: /images/ (viewer
+page), /images/latest.json, /images/file/<name>. The image comes from the first
+Pi in PI_TARGETS (GetLatestImage, its frames folder); if no Pi has sent one,
+the newest file in the local IMAGES_DIR is shown instead.
 """
 
 import json
+import os
 import re
 import struct
+import threading
 import zlib
-import os
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -36,7 +39,13 @@ IMAGE_TYPES = {
 NETPBM = {".pgm", ".ppm", ".pnm"}
 VIEWER = (Path(__file__).resolve().parent / "viewer.html").read_bytes()
 
-STUBS = {t: pimonitor_pb2_grpc.PiMonitorStub(grpc.insecure_channel(t)) for t in TARGETS}
+MAX_IMAGE_BYTES = 64 * 1024 * 1024
+STUBS = {
+    t: pimonitor_pb2_grpc.PiMonitorStub(
+        grpc.insecure_channel(t, options=[("grpc.max_receive_message_length", MAX_IMAGE_BYTES)])
+    )
+    for t in TARGETS
+}
 
 
 def escape(value):
@@ -67,7 +76,7 @@ def render():
     return ("\n".join(lines) + "\n").encode()
 
 
-def latest_image():
+def latest_local_image():
     """Newest image file in IMAGES_DIR by mtime, or None."""
     try:
         files = [f for f in IMAGES_DIR.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_TYPES]
@@ -76,9 +85,38 @@ def latest_image():
     return max(files, key=lambda f: f.stat().st_mtime, default=None)
 
 
+_pi_lock = threading.Lock()
+_pi_image = None  # {"name", "mtime_ms", "data"}: last image received from the Pi
+
+
+def refresh_pi_image():
+    """Ask the first Pi for its newest image; bytes arrive only when it changed."""
+    global _pi_image
+    if not TARGETS:
+        return
+    target = TARGETS[0]
+    with _pi_lock:
+        have = _pi_image or {"name": "", "mtime_ms": 0}
+        try:
+            resp = STUBS[target].GetLatestImage(
+                pimonitor_pb2.GetLatestImageRequest(have_name=have["name"], have_mtime_ms=have["mtime_ms"]),
+                timeout=TIMEOUT,
+            )
+        except grpc.RpcError as e:
+            print(f"[{target}] GetLatestImage failed: {e.code().name}")
+            return  # keep showing the last image we got
+        if resp.name and Path(resp.name).suffix.lower() in IMAGE_TYPES and resp.data:
+            _pi_image = {"name": resp.name, "mtime_ms": resp.mtime_ms, "data": resp.data}
+
+
 def image_info():
-    f = latest_image()
-    info = {"name": f.name, "mtime_ms": int(f.stat().st_mtime * 1000)} if f else {"name": None}
+    refresh_pi_image()
+    if _pi_image:
+        info = {"name": _pi_image["name"], "mtime_ms": _pi_image["mtime_ms"], "source": TARGETS[0]}
+    elif f := latest_local_image():
+        info = {"name": f.name, "mtime_ms": int(f.stat().st_mtime * 1000), "source": "desktop/images"}
+    else:
+        info = {"name": None}
     return json.dumps(info).encode()
 
 
@@ -121,18 +159,24 @@ _png_cache = {}  # (path, mtime) -> png bytes, so each netpbm file is converted 
 
 
 def image_file(name):
-    """Bytes of IMAGES_DIR/<name>; rejects anything outside the folder."""
-    path = IMAGES_DIR / name
-    suffix = path.suffix.lower()
-    if "/" in name or suffix not in IMAGE_TYPES or not path.is_file():
+    """Bytes of the Pi image or IMAGES_DIR/<name>; rejects anything outside the folder."""
+    suffix = Path(name).suffix.lower()
+    if "/" in name or suffix not in IMAGE_TYPES:
         return None
+    pi = _pi_image
+    if pi and pi["name"] == name:
+        key, read = ("pi", name, pi["mtime_ms"]), lambda: pi["data"]
+    else:
+        path = IMAGES_DIR / name
+        if not path.is_file():
+            return None
+        key, read = ("local", name, path.stat().st_mtime), path.read_bytes
     if suffix not in NETPBM:
-        return path.read_bytes(), IMAGE_TYPES[suffix]
-    key = (name, path.stat().st_mtime)
+        return read(), IMAGE_TYPES[suffix]
     if key not in _png_cache:
         _png_cache.clear()
         try:
-            _png_cache[key] = netpbm_to_png(path.read_bytes())
+            _png_cache[key] = netpbm_to_png(read())
         except ValueError as e:
             print(f"[images] cannot convert {name}: {e}")
             return None
@@ -165,5 +209,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"bridge on :{PORT}/metrics, pulling from {', '.join(TARGETS)}; images from {IMAGES_DIR}")
+    print(f"bridge on :{PORT}/metrics, pulling from {', '.join(TARGETS)}; images from {TARGETS[0] if TARGETS else '-'} (fallback {IMAGES_DIR})")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

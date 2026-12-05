@@ -8,7 +8,7 @@ Directory Tree with summary
 │   ├── bridge (bridge between desktop and pi / utilizes grpc)
 │   ├── docker-compose.yml
 │   ├── grafana (Frontend Service for visualization)
-│   ├── images (storage for images received)
+│   ├── images (fallback images, shown only if the Pi has sent none)
 │   ├── prometheus (tsdb, data scraping from bridge)
 │   │   └── prometheus.yml
 │   └── run.sh
@@ -26,8 +26,8 @@ Directory Tree with summary
 ```mermaid
 flowchart RL
     PI["Pi :50051"] -->|gRPC GetMetrics| BR["bridge :9110"]
-    PI -->|images| IMG[("desktop/images/")]
-    IMG -->|newest image| BR
+    PI -->|gRPC GetLatestImage<br/>~/Desktop/Final_Project/frames_with_car| BR
+    IMG[("desktop/images/ (fallback)")] -->|newest image| BR
     BR -->|/metrics| PROM["Prometheus :9090"]
     PROM -->|PromQL| GRAF["Grafana :3000"]
     BR -->|/images/| GRAF
@@ -40,6 +40,10 @@ flowchart RL
 3. On the Pi, `server.py` runs every collector (`cpu_temp`, `throttling`, `cpu_usage`, `memory`) and returns a `GetMetricsResponse` (contract in `proto/pimonitor.proto`).
 4. The bridge renders each metric as `rpi_<name>{pi, target, ...labels}` in Prometheus text format, plus `rpi_up{target}` (1 if the call succeeded, 0 if not).
 5. Grafana queries Prometheus with PromQL to draw the panels.
+
+### Latest image
+
+The image panel polls the bridge every 5 seconds. The bridge calls `GetLatestImage` on the first Pi in `PI_TARGETS`, which returns the newest file in `~/Desktop/Final_Project/frames_with_car` (override with `IMAGES_DIR` on the Pi). The bytes are sent only when the newest file changed. If no Pi image has been received, the newest file in `desktop/images/` is shown instead.
 
 ## How to run
 #### Step 1: Start the Pi

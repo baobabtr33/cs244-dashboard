@@ -594,7 +594,7 @@
       "id": 12,
       "type": "text",
       "title": "Latest image",
-      "description": "Newest file in desktop/images, with its modified time. Served by grpc-bridge on :9110.",
+      "description": "Newest frame from the Pi (~/Desktop/Final_Project/frames_with_car), falling back to desktop/images, with its modified time. Served by grpc-bridge on :9110.",
       "gridPos": {
         "x": 0,
         "y": 21,

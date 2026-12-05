@@ -20,6 +20,8 @@ import pimonitor_pb2
 import pimonitor_pb2_grpc
 
 PORT = int(os.environ.get("PORT", "50051"))
+IMAGES_DIR = Path(os.environ.get("IMAGES_DIR", Path.home() / "Desktop/Final_Project/frames_with_car"))
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".pgm", ".ppm", ".pnm"}
 
 
 def metric(name, value, help_text, **labels):
@@ -106,7 +108,30 @@ def memory():
     ]
 
 
-COLLECTORS = [cpu_temp, throttling, cpu_usage, memory]
+METRICS_DIR = Path(os.environ.get("METRICS_DIR", "/tmp/pi-monitor"))
+METRICS_MAX_AGE = 5.0  # seconds; older files mean the writer stopped
+FILE_METRICS = {
+    "camera_fps": "Frames per second delivered by rpicam-vid.",
+    "yolo_fps": "Frames per second processed by yolo predict.",
+    "yolo_inference_ms": "Mean YOLO inference time per frame, ms.",
+}
+
+
+def file_metrics():
+    """Single-number files written by vision/vision.py. Missing or stale files are skipped."""
+    out = []
+    for name, help_text in FILE_METRICS.items():
+        path = METRICS_DIR / name
+        try:
+            if time.time() - path.stat().st_mtime > METRICS_MAX_AGE:
+                continue
+            out.append(metric(name, float(path.read_text()), help_text))
+        except (FileNotFoundError, ValueError):
+            continue
+    return out
+
+
+COLLECTORS = [cpu_temp, throttling, cpu_usage, memory, file_metrics]
 
 
 class PiMonitor(pimonitor_pb2_grpc.PiMonitorServicer):
@@ -123,11 +148,29 @@ class PiMonitor(pimonitor_pb2_grpc.PiMonitorServicer):
             metrics=metrics,
         )
 
+    def GetLatestImage(self, request, context):
+        try:
+            newest = max(
+                (e for e in os.scandir(IMAGES_DIR)
+                 if e.is_file() and os.path.splitext(e.name)[1].lower() in IMAGE_SUFFIXES),
+                key=lambda e: e.stat().st_mtime,
+                default=None,
+            )
+        except FileNotFoundError:
+            newest = None
+        if newest is None:
+            return pimonitor_pb2.GetLatestImageResponse()
+        mtime_ms = int(newest.stat().st_mtime * 1000)
+        resp = pimonitor_pb2.GetLatestImageResponse(name=newest.name, mtime_ms=mtime_ms)
+        if (newest.name, mtime_ms) != (request.have_name, request.have_mtime_ms):
+            resp.data = Path(newest.path).read_bytes()
+        return resp
+
 
 if __name__ == "__main__":
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
     pimonitor_pb2_grpc.add_PiMonitorServicer_to_server(PiMonitor(), server)
     server.add_insecure_port(f"0.0.0.0:{PORT}")
     server.start()
-    print(f"PiMonitor gRPC server listening on :{PORT}")
+    print(f"PiMonitor gRPC server listening on :{PORT}; images from {IMAGES_DIR}")
     server.wait_for_termination()
