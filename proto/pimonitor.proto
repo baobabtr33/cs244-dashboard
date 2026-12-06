@@ -5,8 +5,8 @@ package pimonitor;
 // Served by the Raspberry Pi. The desktop calls GetMetrics to pull readings.
 service PiMonitor {
   rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
-  // Newest image in the Pi's image folder. Bytes are sent only when it differs
-  // from what the caller already has.
+  // Newest image in one of the Pi's image folders (full frames or cropped cars).
+  // Bytes are sent only when it differs from what the caller already has.
   rpc GetLatestImage(GetLatestImageRequest) returns (GetLatestImageResponse);
 }
 
@@ -31,6 +31,7 @@ message GetMetricsResponse {
 message GetLatestImageRequest {
   string have_name = 1;     // image the caller already holds, empty if none
   int64 have_mtime_ms = 2;
+  string folder = 3;        // "frames" (default when empty) or "crops"
 }
 
 // name is empty when the folder has no images. data is empty when the caller

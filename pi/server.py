@@ -21,6 +21,9 @@ import pimonitor_pb2_grpc
 
 PORT = int(os.environ.get("PORT", "50051"))
 IMAGES_DIR = Path(os.environ.get("IMAGES_DIR", Path.home() / "Desktop/Final_Project/frames_with_car"))
+CROPS_DIR = Path(os.environ.get("CROPS_DIR", Path.home() / "Desktop/Final_Project/cropped_cars"))
+# GetLatestImageRequest.folder -> directory. Only these folders can be read.
+IMAGE_FOLDERS = {"": IMAGES_DIR, "frames": IMAGES_DIR, "crops": CROPS_DIR}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".pgm", ".ppm", ".pnm"}
 
 
@@ -149,9 +152,12 @@ class PiMonitor(pimonitor_pb2_grpc.PiMonitorServicer):
         )
 
     def GetLatestImage(self, request, context):
+        folder = IMAGE_FOLDERS.get(request.folder)
+        if folder is None:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"unknown folder {request.folder!r}")
         try:
             newest = max(
-                (e for e in os.scandir(IMAGES_DIR)
+                (e for e in os.scandir(folder)
                  if e.is_file() and os.path.splitext(e.name)[1].lower() in IMAGE_SUFFIXES),
                 key=lambda e: e.stat().st_mtime,
                 default=None,
@@ -172,5 +178,5 @@ if __name__ == "__main__":
     pimonitor_pb2_grpc.add_PiMonitorServicer_to_server(PiMonitor(), server)
     server.add_insecure_port(f"0.0.0.0:{PORT}")
     server.start()
-    print(f"PiMonitor gRPC server listening on :{PORT}; images from {IMAGES_DIR}")
+    print(f"PiMonitor gRPC server listening on :{PORT}; images from {IMAGES_DIR}, crops from {CROPS_DIR}")
     server.wait_for_termination()

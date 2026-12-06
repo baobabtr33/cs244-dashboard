@@ -4,10 +4,11 @@ Every Prometheus scrape of /metrics triggers one GetMetrics call per Pi in
 PI_TARGETS. Each received metric is exported as rpi_<name>{pi, target}, and
 rpi_up{target} reports whether the call succeeded.
 
-It also serves the newest image for the dashboard image panel: /images/ (viewer
-page), /images/latest.json, /images/file/<name>. The image comes from the first
-Pi in PI_TARGETS (GetLatestImage, its frames folder); if no Pi has sent one,
-the newest file in the local IMAGES_DIR is shown instead.
+It also serves the newest image for the dashboard image panels: /images/ (viewer
+page), /images/latest.json, /images/file/<name>. Add ?folder=crops for the
+cropped cars instead of the full frames. Images come from the first Pi in
+PI_TARGETS (GetLatestImage); if no Pi has sent a frame, the newest file in the
+local IMAGES_DIR is shown instead (frames only).
 """
 
 import json
@@ -19,7 +20,7 @@ import zlib
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 import grpc
 
@@ -85,35 +86,37 @@ def latest_local_image():
     return max(files, key=lambda f: f.stat().st_mtime, default=None)
 
 
+FOLDERS = ("frames", "crops")  # Pi image folders, see GetLatestImageRequest.folder
 _pi_lock = threading.Lock()
-_pi_image = None  # {"name", "mtime_ms", "data"}: last image received from the Pi
+_pi_images = {}  # folder -> {"name", "mtime_ms", "data"}: last image received from the Pi
 
 
-def refresh_pi_image():
-    """Ask the first Pi for its newest image; bytes arrive only when it changed."""
-    global _pi_image
+def refresh_pi_image(folder):
+    """Ask the first Pi for its newest image in folder; bytes arrive only when it changed."""
     if not TARGETS:
         return
     target = TARGETS[0]
     with _pi_lock:
-        have = _pi_image or {"name": "", "mtime_ms": 0}
+        have = _pi_images.get(folder) or {"name": "", "mtime_ms": 0}
         try:
             resp = STUBS[target].GetLatestImage(
-                pimonitor_pb2.GetLatestImageRequest(have_name=have["name"], have_mtime_ms=have["mtime_ms"]),
+                pimonitor_pb2.GetLatestImageRequest(
+                    have_name=have["name"], have_mtime_ms=have["mtime_ms"], folder=folder),
                 timeout=TIMEOUT,
             )
         except grpc.RpcError as e:
-            print(f"[{target}] GetLatestImage failed: {e.code().name}")
+            print(f"[{target}] GetLatestImage({folder}) failed: {e.code().name}")
             return  # keep showing the last image we got
         if resp.name and Path(resp.name).suffix.lower() in IMAGE_TYPES and resp.data:
-            _pi_image = {"name": resp.name, "mtime_ms": resp.mtime_ms, "data": resp.data}
+            _pi_images[folder] = {"name": resp.name, "mtime_ms": resp.mtime_ms, "data": resp.data}
 
 
-def image_info():
-    refresh_pi_image()
-    if _pi_image:
-        info = {"name": _pi_image["name"], "mtime_ms": _pi_image["mtime_ms"], "source": TARGETS[0]}
-    elif f := latest_local_image():
+def image_info(folder):
+    refresh_pi_image(folder)
+    pi = _pi_images.get(folder)
+    if pi:
+        info = {"name": pi["name"], "mtime_ms": pi["mtime_ms"], "source": TARGETS[0]}
+    elif folder == "frames" and (f := latest_local_image()):
         info = {"name": f.name, "mtime_ms": int(f.stat().st_mtime * 1000), "source": "desktop/images"}
     else:
         info = {"name": None}
@@ -158,14 +161,16 @@ def netpbm_to_png(data):
 _png_cache = {}  # (path, mtime) -> png bytes, so each netpbm file is converted once
 
 
-def image_file(name):
+def image_file(name, folder):
     """Bytes of the Pi image or IMAGES_DIR/<name>; rejects anything outside the folder."""
     suffix = Path(name).suffix.lower()
     if "/" in name or suffix not in IMAGE_TYPES:
         return None
-    pi = _pi_image
+    pi = _pi_images.get(folder)
     if pi and pi["name"] == name:
-        key, read = ("pi", name, pi["mtime_ms"]), lambda: pi["data"]
+        key, read = ("pi", folder, name, pi["mtime_ms"]), lambda: pi["data"]
+    elif folder != "frames":
+        return None
     else:
         path = IMAGES_DIR / name
         if not path.is_file():
@@ -185,15 +190,19 @@ def image_file(name):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        path = unquote(self.path.split("?", 1)[0])
+        path, _, query = self.path.partition("?")
+        path = unquote(path)
+        folder = parse_qs(query).get("folder", ["frames"])[0]
+        if folder not in FOLDERS:
+            folder = "frames"
         status = 200
         if path == "/metrics":
             body, ctype = render(), "text/plain; version=0.0.4"
         elif path in ("/images", "/images/"):
             body, ctype = VIEWER, "text/html; charset=utf-8"
         elif path == "/images/latest.json":
-            body, ctype = image_info(), "application/json"
-        elif path.startswith("/images/file/") and (found := image_file(path[len("/images/file/"):])):
+            body, ctype = image_info(folder), "application/json"
+        elif path.startswith("/images/file/") and (found := image_file(path[len("/images/file/"):], folder)):
             body, ctype = found
         else:
             body, ctype, status = b"see /metrics or /images/\n", "text/plain", 404

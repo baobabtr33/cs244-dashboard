@@ -20,7 +20,10 @@
 <div id="wrap"><img id="img" alt="" hidden><span id="empty">Waiting for images from the Pi ...</span></div>
 <script>
 // Polls the bridge for the newest image (from the Pi, else desktop/images) and shows it with its timestamp.
+// ?folder=crops shows the newest cropped car instead of the newest full frame.
 const POLL_MS = 5000;
+const FOLDER = new URLSearchParams(location.search).get("folder") || "frames";
+const Q = "folder=" + encodeURIComponent(FOLDER);
 let current = null, mtime = null;
 
 function ago(ms) {
@@ -32,7 +35,7 @@ function ago(ms) {
 
 async function poll() {
   try {
-    const r = await fetch("latest.json", { cache: "no-store" });
+    const r = await fetch("latest.json?" + Q, { cache: "no-store" });
     const info = await r.json();
     if (!info.name) {
       document.getElementById("img").hidden = true;
@@ -45,7 +48,7 @@ async function poll() {
       if (key !== current) {
         current = key;
         const img = document.getElementById("img");
-        img.src = "file/" + encodeURIComponent(info.name) + "?t=" + info.mtime_ms;
+        img.src = "file/" + encodeURIComponent(info.name) + "?" + Q + "&t=" + info.mtime_ms;
         img.hidden = false;
         document.getElementById("empty").hidden = true;
       }

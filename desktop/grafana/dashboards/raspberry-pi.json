@@ -598,12 +598,159 @@
       "gridPos": {
         "x": 0,
         "y": 21,
-        "w": 24,
+        "w": 14,
         "h": 14
       },
       "options": {
         "mode": "html",
         "content": "<iframe src=\"http://localhost:9110/images/\" style=\"width:100%;height:100%;border:0;display:block\"></iframe>"
+      }
+    },
+    {
+      "id": 13,
+      "type": "text",
+      "title": "Latest cropped car",
+      "description": "Newest cropped car from the Pi (~/Desktop/Final_Project/cropped_cars), with its modified time. Served by grpc-bridge on :9110.",
+      "gridPos": {
+        "x": 14,
+        "y": 21,
+        "w": 10,
+        "h": 14
+      },
+      "options": {
+        "mode": "html",
+        "content": "<iframe src=\"http://localhost:9110/images/?folder=crops\" style=\"width:100%;height:100%;border:0;display:block\"></iframe>"
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Temperature state",
+      "description": "Temperature state from the Pi CPU temperature, same limits as the detection script: NORMAL < 50 C, HOT 50-60 C, CRITICAL >= 60 C. The script also waits for 45 C / 55 C before stepping back down; this panel does not.",
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max(rpi_cpu_temperature_celsius) >= bool 50) + (max(rpi_cpu_temperature_celsius) >= bool 60)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NORMAL",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "HOT",
+                  "color": "orange",
+                  "index": 1
+                },
+                "2": {
+                  "text": "CRITICAL",
+                  "color": "red",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "noValue": "NO DATA"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 15,
+      "type": "state-timeline",
+      "title": "Temperature state over time",
+      "description": "Temperature state from the Pi CPU temperature, same limits as the detection script: NORMAL < 50 C, HOT 50-60 C, CRITICAL >= 60 C. The script also waits for 45 C / 55 C before stepping back down; this panel does not.",
+      "gridPos": {
+        "x": 6,
+        "y": 35,
+        "w": 18,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max(rpi_cpu_temperature_celsius) >= bool 50) + (max(rpi_cpu_temperature_celsius) >= bool 60)",
+          "legendFormat": "state"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NORMAL",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "HOT",
+                  "color": "orange",
+                  "index": 1
+                },
+                "2": {
+                  "text": "CRITICAL",
+                  "color": "red",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "auto",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
       }
     }
   ]
